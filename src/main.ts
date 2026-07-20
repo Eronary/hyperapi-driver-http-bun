@@ -1,64 +1,75 @@
 import { HyperAPIError } from '@hyperapi/core';
 import { HyperAPIDriver } from '@hyperapi/core/dev';
 import { IP } from '@kirick/ip';
-import type { Server } from 'bun';
 import type { HyperAPIBunRequest } from './request.js';
 import { isHttpMethodSupported, isResponseBodyRequired } from './utils/http.js';
 import { hyperApiErrorToResponse } from './utils/hyperapi-error.js';
-import { parseArguments } from './utils/parse.js';
+import { parseArguments, type RequestArgs } from './utils/parse.js';
 
-interface Config {
-	port: number;
+interface Config<P extends boolean = true> {
+	port?: number;
 	path?: string;
 	multipart_formdata_enabled?: boolean;
+	parse_body?: P;
 }
 
-export class HyperAPIBunDriver extends HyperAPIDriver<HyperAPIBunRequest> {
-	private port: number;
-	private path: string;
+export class HyperAPIBunDriver<P extends boolean = true> extends HyperAPIDriver<
+	HyperAPIBunRequest<P, RequestArgs>
+> {
+	#path_prefix: string;
 	private multipart_formdata_enabled: boolean;
-	private server: Server;
+	private parse_body: P;
+	#server: Bun.Server<unknown> | undefined;
 
 	/**
 	 * @param options -
-	 * @param options.port - HTTP server port. Default: `8001`.
+	 * @param options.port - HTTP server port. If not provided, server will not be started, you should start it manually.
 	 * @param options.path - Path to serve. Default: `/api/`.
 	 * @param options.multipart_formdata_enabled - If `true`, server would parse `multipart/form-data` requests. Default: `false`.
+	 * @param options.parse_body - If `true`, server would parse requests. Default: `true`.
 	 */
 	constructor({
 		port,
-		path = '/api/',
+		path = '/',
 		multipart_formdata_enabled = false,
-	}: Config) {
+		parse_body = true as P,
+	}: Config<P>) {
 		super();
 
-		this.port = port;
-		this.path = path;
+		this.#path_prefix = path.replace(/\/$/u, '');
 		this.multipart_formdata_enabled = multipart_formdata_enabled;
+		this.parse_body = parse_body;
 
-		this.server = Bun.serve({
-			development: false,
-			port: this.port,
-			fetch: async (request, server) => {
-				try {
-					return await this.processRequest(request, server);
-				} catch (error) {
-					if (error instanceof HyperAPIError) {
-						return hyperApiErrorToResponse(
-							error,
-							isResponseBodyRequired(request.method),
-						);
-					}
+		if (port !== undefined) {
+			this.#server = Bun.serve({
+				development: process.env.NODE_ENV !== 'production',
+				port,
+				fetch: this.handler.bind(this),
+			});
+		}
+	}
 
-					// oxlint-disable-next-line no-console
-					console.error('Unhandled error in @hyperapi/driver-bun:');
-					// oxlint-disable-next-line no-console
-					console.error(error);
+	async handler(
+		request: Request,
+		server: Bun.Server<unknown>,
+	): Promise<Response> {
+		try {
+			return await this.processRequest(request, server);
+		} catch (error) {
+			if (error instanceof HyperAPIError) {
+				return hyperApiErrorToResponse(
+					error,
+					isResponseBodyRequired(request.method),
+				);
+			}
 
-					return new Response(undefined, { status: 500 });
-				}
-			},
-		});
+			// oxlint-disable-next-line no-console
+			console.error('Unhandled error in @hyperapi/driver-bun:');
+			// oxlint-disable-next-line no-console
+			console.error(error);
+
+			return new Response(undefined, { status: 500 });
+		}
 	}
 
 	/**
@@ -69,39 +80,61 @@ export class HyperAPIBunDriver extends HyperAPIDriver<HyperAPIBunRequest> {
 	 */
 	private async processRequest(
 		request: Request,
-		server: Server,
+		server: Bun.Server<unknown>,
 	): Promise<Response> {
 		const socket_address = server.requestIP(request);
 		if (socket_address === null) {
 			throw new Error('Cannot get IP address from request.');
 		}
 
-		const http_method = request.method;
+		let http_method = request.method;
 		if (isHttpMethodSupported(http_method) !== true) {
 			return new Response(undefined, { status: 405 });
 		}
 
-		const url = new URL(request.url);
-		if (url.pathname.startsWith(this.path) !== true) {
+		if (http_method === 'HEAD') {
+			http_method = 'GET';
+		}
+
+		const url = new URL(request.url, 'http://hyperapi');
+		let hyperapi_path;
+		if (url.pathname === this.#path_prefix) {
+			hyperapi_path = '/';
+		} else if (url.pathname.startsWith(`${this.#path_prefix}/`)) {
+			hyperapi_path = url.pathname.slice(this.#path_prefix.length);
+		} else {
 			return new Response(undefined, { status: 404 });
 		}
 
-		const hyperapi_method = url.pathname.slice(this.path.length);
-
-		const hyperapi_args = await parseArguments(
-			request,
-			url as URL,
-			this.multipart_formdata_enabled,
-		);
-
-		const hyperapi_response = await this.emitRequest({
+		const hyperapi_request_base = {
 			method: http_method,
-			path: hyperapi_method,
-			args: hyperapi_args,
+			path: hyperapi_path,
 			url: url as URL,
 			headers: request.headers,
 			ip: new IP(socket_address.address),
-		});
+		};
+
+		let hyperapi_request: HyperAPIBunRequest<P, RequestArgs>;
+		if (this.parse_body) {
+			const hyperapi_args = await parseArguments(
+				request,
+				url as URL,
+				this.multipart_formdata_enabled,
+			);
+
+			hyperapi_request = {
+				...hyperapi_request_base,
+				args: hyperapi_args,
+			} as HyperAPIBunRequest<P, RequestArgs>;
+		} else {
+			hyperapi_request = {
+				...hyperapi_request_base,
+				args: {},
+				request,
+			} as HyperAPIBunRequest<P, RequestArgs>;
+		}
+
+		const hyperapi_response = await this.fetch(hyperapi_request);
 
 		if (hyperapi_response instanceof HyperAPIError) {
 			throw hyperapi_response;
@@ -125,11 +158,15 @@ export class HyperAPIBunDriver extends HyperAPIDriver<HyperAPIBunRequest> {
 	}
 
 	/** Stops the server. */
-	override destroy(): void {
-		this.server.stop();
+	override async destroy(): Promise<void> {
+		await this.#server?.stop(true);
 
 		super.destroy();
 	}
 }
 
-export type { HyperAPIBunRequest } from './request.js';
+export type {
+	HyperAPIBunRequest,
+	HyperAPIBunRequestWithArgs,
+	HyperAPIBunRequestWithRequest,
+} from './request.js';

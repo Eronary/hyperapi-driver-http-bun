@@ -1,34 +1,38 @@
 {
 	"name": "@hyperapi/driver-bun",
-	"version": "0.5.0-dev",
+	"version": "0.7.0-dev",
 	"description": "HyperAPI HTTP driver for Bun.",
 	"publishConfig": {
 		"access": "public"
 	},
 	"type": "module",
-	"main": "dist/main.js",
-	"types": "dist/main.d.ts",
 	"exports": {
-		".": "./dist/main.js"
+		".": {
+			"types": "./dist/main.d.mts",
+			"import": "./dist/main.mjs"
+		}
 	},
 	"engines": {
 		"node": ">=21"
 	},
 	"peerDependencies": {
-		"@hyperapi/core": "github:hyperapi/core#1aa5ffd2e603040e99f80f84b028a386ead5cca5",
-		"@kirick/ip": "^0.1.1"
+		"@hyperapi/core": "github:hyperapi/core#61a0e728bd0e5a19928b241661124533bfdb8a12",
+		"@kirick/ip": "^0.2.1"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.3.1",
-		"@kirick/lint": "0.2.12",
-		"@types/bun": "1.2.23",
-		"eslint": "9.38.0",
-		"oxlint": "1.24.0",
-		"publint": "0.3.15",
-		"tsdown": "0.15.11",
-		"typescript": "5.9.3",
-		"unplugin-unused": "0.5.4",
-		"valibot": "^1.1.0"
+		"@biomejs/biome": "2.4.10",
+		"@kirick/lint": "0.3.3",
+		"@types/bun": "1.3.14",
+		"eslint": "10.2.0",
+		"oxlint": "1.58.0",
+		"publint": "0.3.21",
+		"tsdown": "0.22.3",
+		"typescript": "6.0.2",
+		"unplugin-unused": "0.5.7",
+		"valibot": "1.4.2"
+	},
+	"_devpack": {
+		"@hyperapi/core": "../core"
 	},
 	"scripts": {
 		"build": "tsdown src/main.ts --clean --tsconfig tsconfig.main.json --publint --unused --dts --format esm",
